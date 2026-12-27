@@ -11,14 +11,14 @@ defmodule XlerTest do
     test "calculates uncached formulas and cross-sheet dependencies by default" do
       path = test_file("formulas.xlsx")
       expected = {:ok, [["5", "2", "20"], ["", "3", "yes"]]}
-      assert Xler.parse(path, "Totals") == expected
-      assert Xler.parse(path, "Totals", formulas: :calculate) == expected
-      assert Xler.parse(path, "Other data") == {:ok, [["4"]]}
-      assert Xler.parse(path, "Errors") == {:ok, [["#DIV/0!"]]}
+      assert Xler.parse(path, "Totals", typed: false) == expected
+      assert Xler.parse(path, "Totals", typed: false, formulas: :calculate) == expected
+      assert Xler.parse(path, "Other data", typed: false) == {:ok, [["4"]]}
+      assert Xler.parse(path, "Errors", typed: false) == {:ok, [["#DIV/0!"]]}
     end
 
     test "returns formulas in their original positions alongside ordinary cells" do
-      assert Xler.parse(test_file("formulas.xlsx"), "Totals", formulas: :formula) ==
+      assert Xler.parse(test_file("formulas.xlsx"), "Totals", typed: false, formulas: :formula) ==
                {:ok,
                 [
                   ["=SUM(C2:C3)", "2", "=B2*'Other data'!A1"],
@@ -28,9 +28,9 @@ defmodule XlerTest do
 
     test "cached mode reads only saved values" do
       path = test_file("formulas.xlsx")
-      assert Xler.parse(path, "Totals", formulas: :cached) == {:ok, [["2"], ["3"]]}
-      assert Xler.parse(path, "Other data", formulas: :cached) == {:ok, [["99"]]}
-      assert Xler.parse(path, "Other data", formulas: :formula) == {:ok, [["=2+2"]]}
+      assert Xler.parse(path, "Totals", typed: false, formulas: :cached) == {:ok, [["2"], ["3"]]}
+      assert Xler.parse(path, "Other data", typed: false, formulas: :cached) == {:ok, [["99"]]}
+      assert Xler.parse(path, "Other data", typed: false, formulas: :formula) == {:ok, [["=2+2"]]}
     end
 
     test "rejects invalid formula options" do
@@ -44,13 +44,13 @@ defmodule XlerTest do
       path = test_file("formulas.ods")
       assert Xler.worksheets(path) == {:ok, ["Totals", "Other data"]}
       expected = {:ok, [["2", "5", "20"], ["3", "yes;[.A1]", "#DIV/0!"]]}
-      assert Xler.parse(path, "Totals") == expected
-      assert Xler.parse(path, "Totals", formulas: :calculate) == expected
-      assert Xler.parse(path, "Other data") == {:ok, [["4"]]}
+      assert Xler.parse(path, "Totals", typed: false) == expected
+      assert Xler.parse(path, "Totals", typed: false, formulas: :calculate) == expected
+      assert Xler.parse(path, "Other data", typed: false) == {:ok, [["4"]]}
     end
 
     test "returns original OpenFormula text without translating references or separators" do
-      assert Xler.parse(test_file("formulas.ods"), "Totals", formulas: :formula) ==
+      assert Xler.parse(test_file("formulas.ods"), "Totals", typed: false, formulas: :formula) ==
                {:ok,
                 [
                   ["2", "of:=SUM([.A1:.A2])", "of:=[.$B$1]*[$'Other data'.A1]"],
@@ -59,7 +59,7 @@ defmodule XlerTest do
     end
 
     test "cached mode preserves stale ODS results and omits uncached cells" do
-      assert Xler.parse(test_file("formulas.ods"), "Totals", formulas: :cached) ==
+      assert Xler.parse(test_file("formulas.ods"), "Totals", typed: false, formulas: :cached) ==
                {:ok, [["2", "99"], ["3", ""]]}
     end
   end
@@ -78,7 +78,7 @@ defmodule XlerTest do
     test "returns the correct first row" do
       {:ok, data} = Xler.parse(file(), "Sheet1")
 
-      assert data |> List.first() == [
+      assert data |> List.first() |> Enum.map(& &1.value) == [
                "Segment",
                "Country",
                "Product",
@@ -113,14 +113,16 @@ defmodule XlerTest do
 
     test "can parse single cell" do
       assert {:ok, data} = Xler.parse(test_file("single_cell.xlsx"), "Sheet1")
-      assert data == [["test"]]
+      assert [[%Xler{value: "test", type: :string, format: nil}]] = data
     end
 
     test "can parse unicode content" do
       assert {:ok, data} = Xler.parse(test_file("unicode_data.xlsx"), "Sheet1")
       assert length(data) > 0
       # Verify Unicode is preserved in the data
-      assert Enum.any?(data, fn row -> Enum.any?(row, &String.contains?(&1, "日本語")) end)
+      assert Enum.any?(data, fn row ->
+               Enum.any?(row, &(&1.type == :string and String.contains?(&1.value, "日本語")))
+             end)
     end
   end
 

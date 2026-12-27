@@ -40,17 +40,54 @@ and it will return as a tuple:
 
 ## Parse
 
-To get the data of a worksheet you use:
+`Xler.parse/2` returns rows of `%Xler{}` cells. Each cell has its own type, so
+a single column can contain a text heading, numbers and blanks.
 
 ```elixir
-Xler.parse("filename.xls", "Sheet 1")
+Xler.parse("sales.xlsx", "Sheet 1")
+# {:ok, [[%Xler{value: "Units", type: :string, format: nil}],
+#        [%Xler{value: 42, type: :integer, format: nil}]]}
+
+Xler.parse("sales.xlsx", "Sheet 1", typed: false)
+# {:ok, [["Units"], ["42"]]}
 ```
 
-and it will return as a tuple:
+Pass `typed: false` for string rows. Empty cells become `""`, and dates and
+times still use ISO 8601. Both modes preserve the worksheet's row and column
+positions within the returned range.
 
-```elixir
-{:ok, [["Date", "Time"]]}
-```
+| Cell type | Example value |
+| --- | --- |
+| `:string` | `"00042"` |
+| `:integer` | `42` |
+| `:float` | `0.125` |
+| `:boolean` | `true` |
+| `:empty` | `nil` |
+| `:error` | `"#DIV/0!"` |
+| `:date` | `"2024-02-29"` |
+| `:time` | `"12:30:45.125"` |
+| `:datetime` | `"2024-02-29T12:30:45.125"` |
+| `:duration` | `"PT36H"` |
+| `:formula` with `formulas: :formula` | `"=A1+B1"` |
+
+Whole numbers within the safe integer range of a double become integers.
+Percentages, currency, fractions and scientific notation are number formats.
+For example, a cell displayed as `12.50%` has `value: 0.125`, `type: :float`
+and `format.number_format` equal to `"0.00%"`.
+
+### Formatting availability
+
+The `format` map contains `number_format`, `format_id`, `font`, `fill`,
+`alignment`, `borders` and `protection`. Missing properties are `nil`.
+Xler uses the styles exposed by Calamine for XLSX, XLSM and XLAM files.
+When no style is available, the entire `format` field is `nil`.
+
+For XLS, XLA and XLSB, Calamine identifies temporal cells but does not expose
+their detailed styles. Xler treats a serial below one day as a time, a whole
+day as a date and a day with a time component as a datetime. A midnight
+datetime can therefore appear as a date. Excel dates use the workbook's
+1900 or 1904 date system. ODS date and datetime values retain their ISO
+strings. ODS clock times and elapsed times both arrive as ISO durations.
 
 ### Formulas
 
@@ -59,20 +96,21 @@ cell returns, pass the `:formulas` option. For example, if A1 contains 2, B1
 contains 3, and C1 contains `=A1+B1`:
 
 ```elixir
-Xler.parse("totals.xlsx", "Sheet1")
+Xler.parse("totals.xlsx", "Sheet1", typed: false)
 # {:ok, [["2", "3", "5"]]}
 
-Xler.parse("totals.xlsx", "Sheet1", formulas: :formula)
+Xler.parse("totals.xlsx", "Sheet1", formulas: :formula, typed: false)
 # {:ok, [["2", "3", "=A1+B1"]]}
 ```
 
 Use `formulas: :calculate` to request calculation explicitly. Xler evaluates
 cell references across sheets in memory with IronCalc and leaves the file
-unchanged. Spreadsheet errors such as `#DIV/0!` appear as strings. Some Excel
+unchanged. In typed mode, calculated and cached cells carry the result type.
+Spreadsheet errors such as `#DIV/0!` have type `:error`. Some Excel
 functions and workbook features such as named ranges and external links are
 unsupported.
 
-Use `formulas: :cached` for the previous behavior. This reads saved results,
+Use `formulas: :cached` to read saved results,
 which may be outdated or missing.
 
 For ODS files, Xler translates OpenFormula cell references, ranges, and
