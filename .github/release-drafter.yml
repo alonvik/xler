@@ -2,20 +2,23 @@ name-template: 'v$NEXT_PATCH_VERSION 🌈'
 tag-template: 'v$NEXT_PATCH_VERSION'
 categories:
   - title: '🚀 Features'
-    labels:
-      - 'feature'
-      - 'enhancement'
-      - 'new importer'
-      - 'new channel'
+    when:
+      labels:
+        - 'feature'
+        - 'enhancement'
+        - 'new importer'
+        - 'new channel'
   - title: '🐛 Bug Fixes'
-    labels:
-      - 'fix'
-      - 'bugfix'
-      - 'bug'
+    when:
+      labels:
+        - 'fix'
+        - 'bugfix'
+        - 'bug'
   - title: '🧰 Maintenance'
-    labels:
-      - 'dependencies'
-      - 'documentation'
+    when:
+      labels:
+        - 'dependencies'
+        - 'documentation'
 change-template: '- $CHANGE_TITLE $CHANGE_AUTHORS ($CHANGE_REFERENCE)'
 template: |
   ## Changes
