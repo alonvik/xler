@@ -7,6 +7,38 @@ defmodule XlerTest do
   # Helper function for test data files
   defp test_file(name), do: Path.join([File.cwd!(), "test", "data", name])
 
+  describe "formulas" do
+    test "calculates uncached formulas and cross-sheet dependencies by default" do
+      path = test_file("formulas.xlsx")
+      expected = {:ok, [["5", "2", "20"], ["", "3", "yes"]]}
+      assert Xler.parse(path, "Totals") == expected
+      assert Xler.parse(path, "Totals", formulas: :calculate) == expected
+      assert Xler.parse(path, "Other data") == {:ok, [["4"]]}
+      assert Xler.parse(path, "Errors") == {:ok, [["#DIV/0!"]]}
+    end
+
+    test "returns formulas in their original positions alongside ordinary cells" do
+      assert Xler.parse(test_file("formulas.xlsx"), "Totals", formulas: :formula) ==
+               {:ok,
+                [
+                  ["=SUM(C2:C3)", "2", "=B2*'Other data'!A1"],
+                  ["", "3", ~s|=IF(D2>5,"yes","no")|]
+                ]}
+    end
+
+    test "cached mode reads only saved values" do
+      path = test_file("formulas.xlsx")
+      assert Xler.parse(path, "Totals", formulas: :cached) == {:ok, [["2"], ["3"]]}
+      assert Xler.parse(path, "Other data", formulas: :cached) == {:ok, [["99"]]}
+      assert Xler.parse(path, "Other data", formulas: :formula) == {:ok, [["=2+2"]]}
+    end
+
+    test "rejects invalid formula options" do
+      assert {:error, _} = Xler.parse(file(), "Sheet1", formulas: :unknown)
+      assert {:error, _} = Xler.parse(file(), "Sheet1", nil)
+    end
+  end
+
   describe "happy path" do
     test "can read worksheets from xlsx file" do
       assert Xler.worksheets(file()) == {:ok, ["Sheet1"]}

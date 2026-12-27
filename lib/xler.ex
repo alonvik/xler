@@ -18,18 +18,41 @@ defmodule Xler do
   def worksheets(_), do: {:error, "not a string"}
 
   @doc """
-  Parses a specific worksheet from a file
+  Returns worksheet rows as lists of strings.
 
-  Returns an list (of rows) with a list of columns
+  The `:formulas` option controls how formula cells are read:
+
+    * `:calculate` (default) evaluates Excel formulas with IronCalc.
+    * `:formula` returns the formula text, including the leading `=` for Excel.
+    * `:cached` reads the values saved in the file, which may be stale or missing.
+
+  Calculation uses the workbook's cell data across sheets. Unsupported Excel
+  functions may return spreadsheet errors. For OpenDocument formulas use
+  `:formula` or `:cached`.
 
   ## Examples
 
-      iex> Xler.parse("file.xls", "Sheet 1")
-      {:ok, [["Date", "Text"]]}
+      iex> Xler.parse("file.xlsx", "Sheet 1")
+      {:ok, [["2", "3", "5"]]}
+
+      iex> Xler.parse("file.xlsx", "Sheet 1", formulas: :formula)
+      {:ok, [["2", "3", "=A1+B1"]]}
 
   """
-  def parse(filename, worksheet) when is_binary(filename) and is_binary(worksheet),
-    do: filename |> Native.parse(worksheet)
+  def parse(filename, worksheet, options \\ [])
 
-  def parse(_, _), do: {:error, "not a string"}
+  def parse(filename, worksheet, options) when is_binary(filename) and is_binary(worksheet) do
+    case options do
+      [] ->
+        Native.parse(filename, worksheet, :calculate)
+
+      [formulas: mode] when mode in [:calculate, :formula, :cached] ->
+        Native.parse(filename, worksheet, mode)
+
+      _ ->
+        {:error, "expected formulas: :calculate, :formula or :cached"}
+    end
+  end
+
+  def parse(_, _, _), do: {:error, "not a string"}
 end

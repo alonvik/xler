@@ -12,7 +12,7 @@ defmodule Xler.Native do
       Enum.uniq(["aarch64-unknown-linux-musl" | RustlerPrecompiled.Config.default_targets()]),
     version: version
 
-  def parse(_filename, _worksheet), do: error()
+  def parse(_filename, _worksheet, _formulas), do: error()
   def worksheets(_filename), do: error()
 
   defp error, do: :erlang.nif_error(:nif_not_loaded)

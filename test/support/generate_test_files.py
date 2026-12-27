@@ -7,7 +7,9 @@ Requirements: pip install openpyxl
 Run: python test/support/generate_test_files.py
 """
 
-import os
+from io import BytesIO
+from zipfile import ZipFile
+from xml.etree import ElementTree
 from pathlib import Path
 from openpyxl import Workbook
 
@@ -105,6 +107,31 @@ def create_special_chars():
     wb.save(filepath)
     print(f"✓ Created {filepath}")
 
+def create_formulas():
+    """Include both uncached formulas and a deliberately stale result."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Totals"
+    ws["B2"] = "=SUM(C2:C3)"
+    ws["C2"] = 2
+    ws["C3"] = 3
+    ws["D2"] = "=B2*'Other data'!A1"
+    ws["D3"] = '=IF(D2>5,"yes","no")'
+    wb.create_sheet("Other data")["A1"] = "=2+2"
+    wb.create_sheet("Errors")["A1"] = "=1/0"
+    buffer = BytesIO()
+    wb.save(buffer)
+
+    # Openpyxl leaves formula results blank. Give Other data!A1 a stale cache.
+    with ZipFile(buffer) as source, ZipFile(test_data_dir / "formulas.xlsx", "w") as output:
+        for part in source.infolist():
+            data = source.read(part)
+            if part.filename == "xl/worksheets/sheet2.xml":
+                sheet = ElementTree.fromstring(data)
+                sheet.find(".//{*}c[@r='A1']/{*}v").text = "99"
+                data = ElementTree.tostring(sheet)
+            output.writestr(part, data)
+
 def main():
     """Generate all test files."""
     print("Generating test Excel files...")
@@ -117,9 +144,11 @@ def main():
         create_unicode_data()
         create_invalid_text_file()
         create_special_chars()
+        create_formulas()
 
-        print(f"\n✓ Successfully generated 6 test files in {test_data_dir}")
+        print(f"\n✓ Successfully generated 7 test files in {test_data_dir}")
         print("\nFiles created:")
+        print("  - formulas.xlsx        (uncached and stale formulas)")
         print("  - empty_sheet.xlsx     (empty worksheet)")
         print("  - single_cell.xlsx     (single cell with 'test')")
         print("  - multiple_sheets.xlsx (3 sheets with sample data)")

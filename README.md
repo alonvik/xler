@@ -51,3 +51,27 @@ and it will return as a tuple:
 ```elixir
 {:ok, [["Date", "Time"]]}
 ```
+
+### Formulas
+
+`Xler.parse/2` calculates Excel formulas by default. To choose what a formula
+cell returns, pass the `:formulas` option. For example, if A1 contains 2, B1
+contains 3, and C1 contains `=A1+B1`:
+
+```elixir
+Xler.parse("totals.xlsx", "Sheet1")
+# {:ok, [["2", "3", "5"]]}
+
+Xler.parse("totals.xlsx", "Sheet1", formulas: :formula)
+# {:ok, [["2", "3", "=A1+B1"]]}
+```
+
+Use `formulas: :calculate` to request calculation explicitly. Xler evaluates
+cell references across sheets in memory with IronCalc and leaves the file
+unchanged. Spreadsheet errors such as `#DIV/0!` appear as strings. Some Excel
+functions and workbook features such as named ranges and external links are
+unsupported.
+
+Use `formulas: :cached` for the previous behavior. This reads saved results,
+which may be outdated or missing. For OpenDocument sheets containing formulas,
+choose `:cached` or `:formula` because calculation requires Excel formula syntax.

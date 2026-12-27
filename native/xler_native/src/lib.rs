@@ -5,6 +5,9 @@ extern crate rustler;
 use calamine::{open_workbook_auto, Reader};
 use rustler::{Atom, NifTuple};
 
+mod formulas;
+use formulas::FormulaMode;
+
 mod atoms {
     rustler::atoms! {
         ok,
@@ -33,22 +36,27 @@ fn get_worksheets_impl(filename: &str) -> Result<Vec<String>, String> {
     }
 }
 
-fn parse_worksheet_impl(filename: &str, worksheet: &str) -> Result<Vec<Vec<String>>, String> {
-    let mut excel = match open_workbook_auto(filename) {
-        Err(error) => return Err(format!("{}", error)),
-        Ok(inner) => inner,
-    };
-
-    match excel.worksheet_range(worksheet) {
-        Ok(range) => {
-            let rows: Vec<Vec<String>> = range
-                .rows()
-                .map(|cols| cols.iter().map(|c| c.to_string()).collect())
-                .collect();
-            Ok(rows)
+fn parse_worksheet_impl(
+    filename: &str,
+    worksheet: &str,
+    mode: FormulaMode,
+) -> Result<Vec<Vec<String>>, String> {
+    let mut excel = open_workbook_auto(filename).map_err(|e| e.to_string())?;
+    let values = excel
+        .worksheet_range(worksheet)
+        .map_err(|_| "Couldnt find the worksheet")?;
+    if mode != FormulaMode::Cached {
+        let formulas = excel
+            .worksheet_formula(worksheet)
+            .map_err(|e| e.to_string())?;
+        if !formulas.is_empty() {
+            return formulas::render(excel, worksheet, values, formulas, mode);
         }
-        Err(_) => Err("Couldnt find the worksheet".to_string()),
     }
+    Ok(values
+        .rows()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect())
 }
 
 // NIF wrapper functions
@@ -67,8 +75,8 @@ fn worksheets(filename: String) -> VecResultTuple {
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn parse(filename: String, worksheet: String) -> VecResultTuple {
-    match parse_worksheet_impl(&filename, &worksheet) {
+fn parse(filename: String, worksheet: String, mode: FormulaMode) -> VecResultTuple {
+    match parse_worksheet_impl(&filename, &worksheet, mode) {
         Ok(data) => VecResultTuple {
             lhs: atoms::ok(),
             rhs: ResultType::StringVecVec(data),
@@ -140,7 +148,11 @@ mod tests {
     // Tests for parse_worksheet_impl function
     #[test]
     fn test_parse_valid_worksheet() {
-        let result = parse_worksheet_impl(&test_file_path("sample.xlsx"), "Sheet1");
+        let result = parse_worksheet_impl(
+            &test_file_path("sample.xlsx"),
+            "Sheet1",
+            FormulaMode::Calculate,
+        );
         assert!(result.is_ok());
         let data = result.unwrap();
         assert_eq!(data.len(), 701, "Expected 701 rows");
@@ -149,7 +161,11 @@ mod tests {
 
     #[test]
     fn test_parse_nonexistent_file() {
-        let result = parse_worksheet_impl(&test_file_path("nonexistent.xlsx"), "Sheet1");
+        let result = parse_worksheet_impl(
+            &test_file_path("nonexistent.xlsx"),
+            "Sheet1",
+            FormulaMode::Calculate,
+        );
         assert!(result.is_err());
         let error = result.unwrap_err();
         assert!(!error.is_empty(), "Error message should not be empty");
@@ -157,7 +173,11 @@ mod tests {
 
     #[test]
     fn test_parse_invalid_worksheet_name() {
-        let result = parse_worksheet_impl(&test_file_path("sample.xlsx"), "NonExistentSheet");
+        let result = parse_worksheet_impl(
+            &test_file_path("sample.xlsx"),
+            "NonExistentSheet",
+            FormulaMode::Calculate,
+        );
         assert!(result.is_err());
         let error = result.unwrap_err();
         assert!(!error.is_empty(), "Error message should not be empty");
@@ -165,7 +185,11 @@ mod tests {
 
     #[test]
     fn test_parse_empty_worksheet() {
-        let result = parse_worksheet_impl(&test_file_path("empty_sheet.xlsx"), "Sheet1");
+        let result = parse_worksheet_impl(
+            &test_file_path("empty_sheet.xlsx"),
+            "Sheet1",
+            FormulaMode::Calculate,
+        );
         assert!(result.is_ok());
         // Empty sheet should parse successfully (even if empty)
         let _data = result.unwrap();
@@ -173,7 +197,11 @@ mod tests {
 
     #[test]
     fn test_parse_single_cell() {
-        let result = parse_worksheet_impl(&test_file_path("single_cell.xlsx"), "Sheet1");
+        let result = parse_worksheet_impl(
+            &test_file_path("single_cell.xlsx"),
+            "Sheet1",
+            FormulaMode::Calculate,
+        );
         assert!(result.is_ok());
         let data = result.unwrap();
         assert_eq!(data.len(), 1, "Should have one row");
@@ -183,7 +211,11 @@ mod tests {
 
     #[test]
     fn test_parse_unicode_content() {
-        let result = parse_worksheet_impl(&test_file_path("unicode_data.xlsx"), "Sheet1");
+        let result = parse_worksheet_impl(
+            &test_file_path("unicode_data.xlsx"),
+            "Sheet1",
+            FormulaMode::Calculate,
+        );
         assert!(result.is_ok());
         let data = result.unwrap();
         assert!(!data.is_empty(), "Should have data");
@@ -197,9 +229,21 @@ mod tests {
 
     #[test]
     fn test_parse_multiple_sheets_individually() {
-        let sheet1 = parse_worksheet_impl(&test_file_path("multiple_sheets.xlsx"), "Sheet1");
-        let data = parse_worksheet_impl(&test_file_path("multiple_sheets.xlsx"), "Data");
-        let summary = parse_worksheet_impl(&test_file_path("multiple_sheets.xlsx"), "Summary");
+        let sheet1 = parse_worksheet_impl(
+            &test_file_path("multiple_sheets.xlsx"),
+            "Sheet1",
+            FormulaMode::Calculate,
+        );
+        let data = parse_worksheet_impl(
+            &test_file_path("multiple_sheets.xlsx"),
+            "Data",
+            FormulaMode::Calculate,
+        );
+        let summary = parse_worksheet_impl(
+            &test_file_path("multiple_sheets.xlsx"),
+            "Summary",
+            FormulaMode::Calculate,
+        );
 
         assert!(sheet1.is_ok());
         assert!(data.is_ok());
@@ -213,7 +257,11 @@ mod tests {
 
     #[test]
     fn test_parse_special_characters() {
-        let result = parse_worksheet_impl(&test_file_path("special_chars.xlsx"), "Data & Stats");
+        let result = parse_worksheet_impl(
+            &test_file_path("special_chars.xlsx"),
+            "Data & Stats",
+            FormulaMode::Calculate,
+        );
         assert!(result.is_ok());
         let data = result.unwrap();
         assert!(!data.is_empty(), "Should have data with special chars");
