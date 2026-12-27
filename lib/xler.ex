@@ -70,22 +70,86 @@ defmodule Xler do
   def parse(filename, worksheet, options \\ [])
 
   def parse(filename, worksheet, options) when is_binary(filename) and is_binary(worksheet) do
+    with {:ok, typed, mode} <- parse_options(options) do
+      Native.parse(filename, worksheet, mode, typed)
+    end
+  end
+
+  def parse(_, _, _), do: {:error, "not a string"}
+
+  @doc """
+  Parses a list of `{filename, worksheet}` pairs concurrently, returning one
+  `{:ok, rows}` or `{:error, reason}` per pair in input order.
+
+  Accepts the same `:typed` and `:formulas` options as `parse/3`, plus
+  `:max_concurrency` (a positive integer, default 4). Each worker opens its
+  own workbook. Typed results share format maps in the calling process.
+  Invalid batch arguments or options return a single `{:error, reason}`.
+
+      Xler.parse_many([{"sales.xlsx", "Orders"}, {"sales.xlsx", "Totals"}],
+        max_concurrency: 2
+      )
+  """
+  @spec parse_many([{String.t(), String.t()}], keyword()) ::
+          [{:ok, [[t() | String.t()]]} | {:error, String.t()}] | {:error, String.t()}
+  def parse_many(requests, options \\ []) do
+    with true <- is_list(requests) and Keyword.keyword?(options),
+         {limit, rest} <- Keyword.pop_first(options, :max_concurrency, 4),
+         true <- is_integer(limit) and limit > 0,
+         {:ok, typed, mode} <- parse_options(rest) do
+      requests
+      |> Task.async_stream(&parse_request(&1, typed, mode),
+        max_concurrency: limit,
+        ordered: true,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, result} -> expand_result(result) end)
+    else
+      false -> {:error, "expected a list of requests and a positive max_concurrency"}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp parse_request({file, sheet}, typed, mode) when is_binary(file) and is_binary(sheet) do
+    cond do
+      not (String.valid?(file) and String.valid?(sheet)) ->
+        {:error, "expected UTF-8 filename and worksheet"}
+
+      typed ->
+        Native.parse_compact(file, sheet, mode)
+
+      true ->
+        Native.parse(file, sheet, mode, false)
+    end
+  end
+
+  defp parse_request(_, _, _), do: {:error, "expected a {filename, worksheet} pair of strings"}
+
+  defp expand_result({:ok, rows, formats}) do
+    palette = List.to_tuple(formats)
+
+    cells =
+      Enum.map(rows, fn row ->
+        Enum.map(row, fn {type, value, index} ->
+          %__MODULE__{type: type, value: value, format: elem(palette, index)}
+        end)
+      end)
+
+    {:ok, cells}
+  end
+
+  defp expand_result(result), do: result
+
+  defp parse_options(options) do
     if Keyword.keyword?(options) and
          Enum.all?(options, fn
            {:typed, value} -> is_boolean(value)
            {:formulas, mode} -> mode in [:calculate, :formula, :cached]
            _ -> false
          end) and Enum.uniq(Keyword.keys(options)) == Keyword.keys(options) do
-      Native.parse(
-        filename,
-        worksheet,
-        Keyword.get(options, :formulas, :calculate),
-        Keyword.get(options, :typed, true)
-      )
+      {:ok, Keyword.get(options, :typed, true), Keyword.get(options, :formulas, :calculate)}
     else
       {:error, "expected typed: true or false and formulas: :calculate, :formula or :cached"}
     end
   end
-
-  def parse(_, _, _), do: {:error, "not a string"}
 end

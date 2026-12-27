@@ -32,4 +32,30 @@ fn parse(env: Env, filename: String, worksheet: String, mode: FormulaMode, typed
     }
 }
 
+// BEAM messages copy repeated maps. Send one palette per worksheet and only
+// small integer indices in the cells, reserving index zero for unstyled cells.
+#[rustler::nif(schedule = "DirtyCpu")]
+fn parse_compact(env: Env, filename: String, worksheet: String, mode: FormulaMode) -> Term {
+    let mut palette = vec![rustler::types::atom::nil().encode(env)];
+    let index = |format: &Format| {
+        palette.push(format.encode(env));
+        palette.len() - 1
+    };
+    match parse_worksheet_impl(&filename, &worksheet, mode, Some(index)) {
+        Ok(data) => {
+            let rows: Vec<_> = data
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|cell| (cell.r#type, cell.value, cell.format.unwrap_or(0)))
+                        .collect::<Vec<_>>()
+                        .encode(env)
+                })
+                .collect();
+            (atoms::ok(), rows, palette).encode(env)
+        }
+        Err(error) => (atoms::error(), error).encode(env),
+    }
+}
+
 rustler::init!("Elixir.Xler.Native");

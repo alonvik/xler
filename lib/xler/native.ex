@@ -13,6 +13,7 @@ defmodule Xler.Native do
     version: version
 
   def parse(_filename, _worksheet, _formulas, _typed), do: error()
+  def parse_compact(_filename, _worksheet, _formulas), do: error()
   def worksheets(_filename), do: error()
 
   defp error, do: :erlang.nif_error(:nif_not_loaded)
