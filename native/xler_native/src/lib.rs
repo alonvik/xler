@@ -3,35 +3,15 @@ extern crate lazy_static;
 extern crate rustler;
 
 use calamine::{open_workbook_auto, Reader};
-use rustler::{Atom, NifTuple};
 
 mod cell;
 use cell::Cell;
 mod formulas;
 use formulas::FormulaMode;
 
-mod atoms {
-    rustler::atoms! {
-        ok,
-        error,
-    }
-}
-
-#[derive(NifTuple)]
-#[rustler(encode)]
-struct VecResultTuple {
-    lhs: Atom,
-    rhs: ResultType,
-}
-
-#[derive(rustler::NifUntaggedEnum)]
-#[rustler(encode)]
-enum ResultType {
-    StringVec(Vec<String>),
-    Cells(Vec<Vec<Cell>>),
-    StringVecVec(Vec<Vec<String>>),
-    String(String),
-}
+// Erlang supplies the NIF symbols only when loaded by the VM.
+#[cfg(not(test))]
+mod nif;
 
 // Testable core logic (not NIF functions)
 fn get_worksheets_impl(filename: &str) -> Result<Vec<String>, String> {
@@ -60,45 +40,6 @@ fn parse_worksheet_impl(
     };
     formulas::render(excel, worksheet, values, formulas, mode, typed)
 }
-
-// NIF wrapper functions
-#[rustler::nif(schedule = "DirtyCpu")]
-fn worksheets(filename: String) -> VecResultTuple {
-    match get_worksheets_impl(&filename) {
-        Ok(sheets) => VecResultTuple {
-            lhs: atoms::ok(),
-            rhs: ResultType::StringVec(sheets),
-        },
-        Err(error) => VecResultTuple {
-            lhs: atoms::error(),
-            rhs: ResultType::String(error),
-        },
-    }
-}
-
-#[rustler::nif(schedule = "DirtyCpu")]
-fn parse(filename: String, worksheet: String, mode: FormulaMode, typed: bool) -> VecResultTuple {
-    match parse_worksheet_impl(&filename, &worksheet, mode, typed) {
-        Ok(data) => VecResultTuple {
-            lhs: atoms::ok(),
-            rhs: if typed {
-                ResultType::Cells(data)
-            } else {
-                ResultType::StringVecVec(
-                    data.into_iter()
-                        .map(|row| row.into_iter().map(Cell::into_string).collect())
-                        .collect(),
-                )
-            },
-        },
-        Err(error) => VecResultTuple {
-            lhs: atoms::error(),
-            rhs: ResultType::String(error),
-        },
-    }
-}
-
-rustler::init!("Elixir.Xler.Native");
 
 #[cfg(test)]
 mod tests {
@@ -222,6 +163,10 @@ mod tests {
         assert_eq!(data.len(), 1, "Should have one row");
         assert_eq!(data[0].len(), 1, "Should have one column");
         assert!(matches!(&data[0][0].value, Some(cell::Value::Text(s)) if s == "test"));
+        assert_eq!(
+            data.into_iter().flatten().next().unwrap().into_string(),
+            "test"
+        );
     }
 
     #[test]
