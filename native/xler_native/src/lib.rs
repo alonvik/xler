@@ -29,7 +29,7 @@ enum ResultType {
 fn get_worksheets_impl(filename: &str) -> Result<Vec<String>, String> {
     match open_workbook_auto(filename) {
         Err(error) => Err(format!("{}", error)),
-        Ok(inner) => Ok(inner.sheet_names().to_owned()),
+        Ok(workbook) => Ok(workbook.sheet_names()),
     }
 }
 
@@ -123,14 +123,9 @@ mod tests {
     }
 
     #[test]
-    fn test_worksheets_multiple_sheets() {
-        let result = get_worksheets_impl(&test_file_path("multiple_sheets.xlsx"));
-        assert!(result.is_ok());
-        let sheets = result.unwrap();
-        assert_eq!(sheets.len(), 3);
-        assert!(sheets.contains(&"Sheet1".to_string()));
-        assert!(sheets.contains(&"Data".to_string()));
-        assert!(sheets.contains(&"Summary".to_string()));
+    fn test_worksheets_preserve_workbook_order() {
+        let sheets = get_worksheets_impl(&test_file_path("multiple_sheets.xlsx")).unwrap();
+        assert_eq!(sheets, ["Sheet1", "Data", "Summary"]);
     }
 
     #[test]
