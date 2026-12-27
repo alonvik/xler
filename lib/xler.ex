@@ -6,7 +6,7 @@ defmodule Xler do
   """
 
   @doc """
-  Show the available worksheets for file.
+  Returns worksheet names in the order the tabs appear in the workbook.
 
   ## Examples
 

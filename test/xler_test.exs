@@ -41,12 +41,12 @@ defmodule XlerTest do
              ]
     end
 
-    test "can read multiple sheets" do
-      assert {:ok, sheets} = Xler.worksheets(test_file("multiple_sheets.xlsx"))
-      assert length(sheets) == 3
-      assert "Sheet1" in sheets
-      assert "Data" in sheets
-      assert "Summary" in sheets
+    test "returns worksheet names in workbook order on repeated reads" do
+      path = test_file("multiple_sheets.xlsx")
+
+      for _ <- 1..5 do
+        assert {:ok, ["Sheet1", "Data", "Summary"]} = Xler.worksheets(path)
+      end
     end
 
     test "can parse empty worksheet" do
