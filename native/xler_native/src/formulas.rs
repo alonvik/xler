@@ -1,5 +1,6 @@
 mod ods;
 
+use crate::cell::{Cell, Kind};
 use calamine::{CellType, Data, Range, Reader, Sheets};
 use ironcalc_base::{cell::CellValue, Model};
 use std::{fs::File, io::BufReader};
@@ -98,11 +99,18 @@ pub fn render(
     values: Range<Data>,
     formulas: Range<String>,
     mode: FormulaMode,
-) -> Result<Vec<Vec<String>>, String> {
-    // Uncached formulas can extend beyond every edge of the value range.
-    let (mut top, mut left) = formulas.start().unwrap();
-    let (mut bottom, mut right) = formulas.end().unwrap();
-    if let (Some((r, c)), Some((end_r, end_c))) = (values.start(), values.end()) {
+    typed: bool,
+) -> Result<Vec<Vec<Cell>>, String> {
+    // Formula and value ranges can start at different absolute coordinates.
+    let mut ranges = IntoIterator::into_iter([
+        values.start().zip(values.end()),
+        formulas.start().zip(formulas.end()),
+    ])
+    .flatten();
+    let Some(((mut top, mut left), (mut bottom, mut right))) = ranges.next() else {
+        return Ok(Vec::new());
+    };
+    for ((r, c), (end_r, end_c)) in ranges {
         top = top.min(r);
         left = left.min(c);
         bottom = bottom.max(end_r);
@@ -111,30 +119,58 @@ pub fn render(
     if (bottom - top + 1) as u64 * (right - left + 1) as u64 > calamine::MAX_CELLS as u64 {
         return Err("Worksheet exceeds cell limit".into());
     }
-    let mut rows =
-        vec![vec![String::new(); (right - left + 1) as usize]; (bottom - top + 1) as usize];
-    for ((r, c), value) in cells(&values) {
-        rows[(r - top) as usize][(c - left) as usize] = value.to_string();
-    }
+    let mut book = book;
+    let styles = book.worksheet_style(worksheet).map_err(|e| e.to_string())?;
+    let is_1904 = match &book {
+        Sheets::Xlsx(b) => b.has_1904_epoch(),
+        Sheets::Xls(b) => b.has_1904_epoch(),
+        Sheets::Xlsb(b) => b.has_1904_epoch(),
+        Sheets::Ods(_) => false,
+    };
     let is_ods = matches!(book, Sheets::Ods(_));
-    let calculation = if mode == FormulaMode::Calculate {
+    let calculation = if mode == FormulaMode::Calculate && !formulas.is_empty() {
         Some(calculate(book, worksheet, &values, &formulas)?)
     } else {
         None
     };
-    for ((r, c), text) in cells(&formulas) {
-        rows[(r - top) as usize][(c - left) as usize] = match &calculation {
-            None if is_ods => text.clone(),
-            None => excel_formula(text),
-            Some((model, sheet)) => {
-                match model.get_cell_value_by_index(*sheet, r as i32 + 1, c as i32 + 1)? {
-                    CellValue::None => String::new(),
-                    CellValue::String(s) => s,
-                    CellValue::Number(n) => n.to_string(),
-                    CellValue::Boolean(b) => b.to_string(),
-                }
-            }
-        };
+    let mut rows = Vec::new();
+    for r in top..=bottom {
+        let mut row = Vec::new();
+        for c in left..=right {
+            let pos = (r, c);
+            let style = styles.get(pos);
+            let value = values.get_value(pos);
+            let cell = match formulas.get_value(pos).filter(|s| !s.is_empty()) {
+                None => Cell::from_data(value.unwrap_or(&Data::Empty), style),
+                Some(text) => match &calculation {
+                    None => Cell::text(
+                        Kind::Formula,
+                        if is_ods {
+                            text.clone()
+                        } else {
+                            excel_formula(text)
+                        },
+                    ),
+                    Some((model, sheet)) => {
+                        let (r, c) = (r as i32 + 1, c as i32 + 1);
+                        match model.get_cell_value_by_index(*sheet, r, c)? {
+                            CellValue::None => Cell::empty(),
+                            CellValue::String(s) => {
+                                let kind = match model.get_cell_type(*sheet, r, c)? {
+                                    ironcalc_base::types::CellType::ErrorValue => Kind::Error,
+                                    _ => Kind::String,
+                                };
+                                Cell::text(kind, s)
+                            }
+                            CellValue::Number(n) => Cell::calculated(n, style, value, is_1904),
+                            CellValue::Boolean(b) => Cell::boolean(b),
+                        }
+                    }
+                },
+            };
+            row.push(if typed { cell.with_style(style) } else { cell });
+        }
+        rows.push(row);
     }
     Ok(rows)
 }

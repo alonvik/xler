@@ -5,6 +5,8 @@ extern crate rustler;
 use calamine::{open_workbook_auto, Reader};
 use rustler::{Atom, NifTuple};
 
+mod cell;
+use cell::Cell;
 mod formulas;
 use formulas::FormulaMode;
 
@@ -16,14 +18,17 @@ mod atoms {
 }
 
 #[derive(NifTuple)]
+#[rustler(encode)]
 struct VecResultTuple {
     lhs: Atom,
     rhs: ResultType,
 }
 
 #[derive(rustler::NifUntaggedEnum)]
+#[rustler(encode)]
 enum ResultType {
     StringVec(Vec<String>),
+    Cells(Vec<Vec<Cell>>),
     StringVecVec(Vec<Vec<String>>),
     String(String),
 }
@@ -40,23 +45,20 @@ fn parse_worksheet_impl(
     filename: &str,
     worksheet: &str,
     mode: FormulaMode,
-) -> Result<Vec<Vec<String>>, String> {
+    typed: bool,
+) -> Result<Vec<Vec<Cell>>, String> {
     let mut excel = open_workbook_auto(filename).map_err(|e| e.to_string())?;
     let values = excel
         .worksheet_range(worksheet)
         .map_err(|_| "Couldnt find the worksheet")?;
-    if mode != FormulaMode::Cached {
-        let formulas = excel
+    let formulas = if mode == FormulaMode::Cached {
+        calamine::Range::empty()
+    } else {
+        excel
             .worksheet_formula(worksheet)
-            .map_err(|e| e.to_string())?;
-        if !formulas.is_empty() {
-            return formulas::render(excel, worksheet, values, formulas, mode);
-        }
-    }
-    Ok(values
-        .rows()
-        .map(|row| row.iter().map(ToString::to_string).collect())
-        .collect())
+            .map_err(|e| e.to_string())?
+    };
+    formulas::render(excel, worksheet, values, formulas, mode, typed)
 }
 
 // NIF wrapper functions
@@ -75,11 +77,19 @@ fn worksheets(filename: String) -> VecResultTuple {
 }
 
 #[rustler::nif(schedule = "DirtyCpu")]
-fn parse(filename: String, worksheet: String, mode: FormulaMode) -> VecResultTuple {
-    match parse_worksheet_impl(&filename, &worksheet, mode) {
+fn parse(filename: String, worksheet: String, mode: FormulaMode, typed: bool) -> VecResultTuple {
+    match parse_worksheet_impl(&filename, &worksheet, mode, typed) {
         Ok(data) => VecResultTuple {
             lhs: atoms::ok(),
-            rhs: ResultType::StringVecVec(data),
+            rhs: if typed {
+                ResultType::Cells(data)
+            } else {
+                ResultType::StringVecVec(
+                    data.into_iter()
+                        .map(|row| row.into_iter().map(Cell::into_string).collect())
+                        .collect(),
+                )
+            },
         },
         Err(error) => VecResultTuple {
             lhs: atoms::error(),
@@ -152,6 +162,7 @@ mod tests {
             &test_file_path("sample.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
+            true,
         );
         assert!(result.is_ok());
         let data = result.unwrap();
@@ -165,6 +176,7 @@ mod tests {
             &test_file_path("nonexistent.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
+            true,
         );
         assert!(result.is_err());
         let error = result.unwrap_err();
@@ -177,6 +189,7 @@ mod tests {
             &test_file_path("sample.xlsx"),
             "NonExistentSheet",
             FormulaMode::Calculate,
+            true,
         );
         assert!(result.is_err());
         let error = result.unwrap_err();
@@ -189,6 +202,7 @@ mod tests {
             &test_file_path("empty_sheet.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
+            true,
         );
         assert!(result.is_ok());
         // Empty sheet should parse successfully (even if empty)
@@ -201,12 +215,13 @@ mod tests {
             &test_file_path("single_cell.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
+            true,
         );
         assert!(result.is_ok());
         let data = result.unwrap();
         assert_eq!(data.len(), 1, "Should have one row");
         assert_eq!(data[0].len(), 1, "Should have one column");
-        assert_eq!(data[0][0], "test", "Cell value should be 'test'");
+        assert!(matches!(&data[0][0].value, Some(cell::Value::Text(s)) if s == "test"));
     }
 
     #[test]
@@ -215,6 +230,7 @@ mod tests {
             &test_file_path("unicode_data.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
+            true,
         );
         assert!(result.is_ok());
         let data = result.unwrap();
@@ -222,7 +238,7 @@ mod tests {
         // Check that Unicode is preserved
         let has_unicode = data.iter().any(|row| {
             row.iter()
-                .any(|cell| cell.contains("日本語") || cell.contains("🎉"))
+                .any(|cell| matches!(&cell.value, Some(cell::Value::Text(s)) if s.contains("日本語") || s.contains("🎉")))
         });
         assert!(has_unicode, "Unicode content should be preserved");
     }
@@ -233,16 +249,19 @@ mod tests {
             &test_file_path("multiple_sheets.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
+            true,
         );
         let data = parse_worksheet_impl(
             &test_file_path("multiple_sheets.xlsx"),
             "Data",
             FormulaMode::Calculate,
+            true,
         );
         let summary = parse_worksheet_impl(
             &test_file_path("multiple_sheets.xlsx"),
             "Summary",
             FormulaMode::Calculate,
+            true,
         );
 
         assert!(sheet1.is_ok());
@@ -261,6 +280,7 @@ mod tests {
             &test_file_path("special_chars.xlsx"),
             "Data & Stats",
             FormulaMode::Calculate,
+            true,
         );
         assert!(result.is_ok());
         let data = result.unwrap();

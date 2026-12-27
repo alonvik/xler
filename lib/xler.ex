@@ -2,8 +2,29 @@ defmodule Xler do
   alias Xler.Native
 
   @moduledoc """
-  Documentation for Xler.
+  Reads spreadsheets. Each cell has a value, a type, and optional formatting
+  metadata from the workbook.
   """
+
+  defstruct [:value, :type, :format]
+
+  @type cell_type ::
+          :integer
+          | :float
+          | :string
+          | :boolean
+          | :date
+          | :time
+          | :datetime
+          | :duration
+          | :error
+          | :empty
+          | :formula
+  @type t :: %__MODULE__{
+          value: integer() | float() | boolean() | String.t() | nil,
+          type: cell_type(),
+          format: map() | nil
+        }
 
   @doc """
   Returns worksheet names in the order the tabs appear in the workbook.
@@ -18,7 +39,13 @@ defmodule Xler do
   def worksheets(_), do: {:error, "not a string"}
 
   @doc """
-  Returns worksheet rows as lists of strings.
+  Returns worksheet rows as lists of `%Xler{}` cells by default.
+  Pass `typed: false` for rows of strings with empty cells represented by `""`.
+
+  Dates, times, datetimes and durations use ISO 8601 strings. Numeric and
+  boolean values retain native types. Empty cells have a `nil` value.
+  The `format` map contains the number format and available styling for
+  XLSX, XLSM and XLAM cells. It is `nil` when Calamine exposes no style.
 
   The `:formulas` option controls how formula cells are read:
 
@@ -34,24 +61,29 @@ defmodule Xler do
   ## Examples
 
       iex> Xler.parse("file.xlsx", "Sheet 1")
-      {:ok, [["2", "3", "5"]]}
+      {:ok, [[%Xler{value: 2, type: :integer, format: nil}]]}
 
-      iex> Xler.parse("file.xlsx", "Sheet 1", formulas: :formula)
+      iex> Xler.parse("file.xlsx", "Sheet 1", typed: false, formulas: :formula)
       {:ok, [["2", "3", "=A1+B1"]]}
 
   """
   def parse(filename, worksheet, options \\ [])
 
   def parse(filename, worksheet, options) when is_binary(filename) and is_binary(worksheet) do
-    case options do
-      [] ->
-        Native.parse(filename, worksheet, :calculate)
-
-      [formulas: mode] when mode in [:calculate, :formula, :cached] ->
-        Native.parse(filename, worksheet, mode)
-
-      _ ->
-        {:error, "expected formulas: :calculate, :formula or :cached"}
+    if Keyword.keyword?(options) and
+         Enum.all?(options, fn
+           {:typed, value} -> is_boolean(value)
+           {:formulas, mode} -> mode in [:calculate, :formula, :cached]
+           _ -> false
+         end) and Enum.uniq(Keyword.keys(options)) == Keyword.keys(options) do
+      Native.parse(
+        filename,
+        worksheet,
+        Keyword.get(options, :formulas, :calculate),
+        Keyword.get(options, :typed, true)
+      )
+    else
+      {:error, "expected typed: true or false and formulas: :calculate, :formula or :cached"}
     end
   end
 
