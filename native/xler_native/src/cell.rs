@@ -3,7 +3,7 @@ use ironcalc_base::formatter::lexer::{Lexer, Token};
 use rustler::{NifStruct, NifUnitEnum, NifUntaggedEnum};
 
 mod format;
-use format::Format;
+pub(crate) use format::Format;
 
 #[derive(Clone, Copy, Debug, PartialEq, NifUnitEnum)]
 #[rustler(encode)]
@@ -33,13 +33,13 @@ pub enum Value {
 #[derive(Debug, NifStruct)]
 #[module = "Xler"]
 #[rustler(encode)]
-pub struct Cell {
+pub struct Cell<F> {
     pub value: Option<Value>,
     pub r#type: Kind,
-    format: Option<Box<Format>>,
+    pub format: Option<F>,
 }
 
-impl Cell {
+impl<F> Cell<F> {
     fn new(kind: Kind, value: Option<Value>) -> Self {
         Self {
             value,
@@ -106,13 +106,6 @@ impl Cell {
         )
     }
 
-    pub fn with_style(mut self, style: Option<&Style>) -> Self {
-        self.format = style
-            .filter(|s| !s.is_empty())
-            .map(|s| Box::new(Format::from(s)));
-        self
-    }
-
     pub fn into_string(self) -> String {
         match self.value {
             None => String::new(),
@@ -151,7 +144,7 @@ fn temporal_kind(style: Option<&Style>) -> Option<Kind> {
     }
 }
 
-fn iso(dt: ExcelDateTime, format: Option<Kind>) -> Cell {
+fn iso<F>(dt: ExcelDateTime, format: Option<Kind>) -> Cell<F> {
     if dt.is_duration() || matches!(format, Some(Kind::Duration)) {
         return Cell::text(Kind::Duration, duration(dt.as_f64()));
     }

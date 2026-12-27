@@ -75,6 +75,29 @@ Percentages, currency, fractions and scientific notation are number formats.
 For example, a cell displayed as `12.50%` has `value: 0.125`, `type: :float`
 and `format.number_format` equal to `"0.00%"`.
 
+### Parsing several worksheets
+
+`Xler.parse_many/2` returns one `{:ok, rows}` or `{:error, reason}` per request
+in input order. A failed worksheet does not discard the other results.
+
+```elixir
+Xler.parse_many(
+  [{"sales.xlsx", "Orders"}, {"sales.xlsx", "Totals"}, {"costs.xlsx", "Summary"}],
+  max_concurrency: 2,
+  formulas: :calculate
+)
+```
+
+The batch accepts the same `typed` and `formulas` options as `parse/3`.
+Invalid batch options return a single `{:error, reason}`. Each worker opens
+its own workbook. Up to four workers run by default. Lower `max_concurrency`
+for large workbooks. All returned rows remain in memory.
+
+For typed cells, workers send a format table and cell indices. The caller
+rebuilds the cells with shared format maps. Call `parse_many/2` in the
+process that will use the results, since sending the reconstructed rows
+to another process can copy the maps again.
+
 ### Formatting availability
 
 The `format` map contains `number_format`, `format_id`, `font`, `fill`,

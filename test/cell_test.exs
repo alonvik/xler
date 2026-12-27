@@ -3,6 +3,16 @@ defmodule Xler.CellTest do
 
   defp file(name), do: Path.join([__DIR__, "data", name])
 
+  test "cells sharing a style reuse the same format map across rows" do
+    assert {:ok, [[date, time | _], [next_date | _] | _]} =
+             Xler.parse(file("dates.xlsx"), "Sheet")
+
+    assert %{number_format: "yyyy-mm-dd"} = date.format
+    assert :erts_debug.same(date.format, next_date.format)
+    refute date.format == time.format
+    refute date.value == next_date.value
+  end
+
   test "preserves the underlying cell types, including errors and blanks" do
     path = file("cell_types.xlsx")
     assert {:ok, [values, results]} = Xler.parse(path, "Types")

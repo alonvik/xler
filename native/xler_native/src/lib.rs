@@ -5,7 +5,7 @@ extern crate rustler;
 use calamine::{open_workbook_auto, Reader};
 
 mod cell;
-use cell::Cell;
+use cell::{Cell, Format};
 mod formulas;
 use formulas::FormulaMode;
 
@@ -21,12 +21,12 @@ fn get_worksheets_impl(filename: &str) -> Result<Vec<String>, String> {
     }
 }
 
-fn parse_worksheet_impl(
+fn parse_worksheet_impl<F: Copy>(
     filename: &str,
     worksheet: &str,
     mode: FormulaMode,
-    typed: bool,
-) -> Result<Vec<Vec<Cell>>, String> {
+    encode_format: Option<impl FnMut(&Format) -> F>,
+) -> Result<Vec<Vec<Cell<F>>>, String> {
     let mut excel = open_workbook_auto(filename).map_err(|e| e.to_string())?;
     let values = excel
         .worksheet_range(worksheet)
@@ -38,7 +38,7 @@ fn parse_worksheet_impl(
             .worksheet_formula(worksheet)
             .map_err(|e| e.to_string())?
     };
-    formulas::render(excel, worksheet, values, formulas, mode, typed)
+    formulas::render(excel, worksheet, values, formulas, mode, encode_format)
 }
 
 #[cfg(test)]
@@ -98,12 +98,32 @@ mod tests {
 
     // Tests for parse_worksheet_impl function
     #[test]
+    fn encodes_each_used_style_once_per_parse() {
+        let mut count = 0;
+        let rows = parse_worksheet_impl(
+            &test_file_path("sample.xlsx"),
+            "Sheet1",
+            FormulaMode::Calculate,
+            Some(|_: &Format| {
+                count += 1;
+                count
+            }),
+        )
+        .unwrap();
+        assert_eq!(count, 5);
+        assert_eq!(
+            rows.iter().flatten().filter(|c| c.format.is_some()).count(),
+            9814
+        );
+    }
+
+    #[test]
     fn test_parse_valid_worksheet() {
         let result = parse_worksheet_impl(
             &test_file_path("sample.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         assert!(result.is_ok());
         let data = result.unwrap();
@@ -117,7 +137,7 @@ mod tests {
             &test_file_path("nonexistent.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         assert!(result.is_err());
         let error = result.unwrap_err();
@@ -130,7 +150,7 @@ mod tests {
             &test_file_path("sample.xlsx"),
             "NonExistentSheet",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         assert!(result.is_err());
         let error = result.unwrap_err();
@@ -143,7 +163,7 @@ mod tests {
             &test_file_path("empty_sheet.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         assert!(result.is_ok());
         // Empty sheet should parse successfully (even if empty)
@@ -156,7 +176,7 @@ mod tests {
             &test_file_path("single_cell.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         assert!(result.is_ok());
         let data = result.unwrap();
@@ -175,7 +195,7 @@ mod tests {
             &test_file_path("unicode_data.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         assert!(result.is_ok());
         let data = result.unwrap();
@@ -194,19 +214,19 @@ mod tests {
             &test_file_path("multiple_sheets.xlsx"),
             "Sheet1",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         let data = parse_worksheet_impl(
             &test_file_path("multiple_sheets.xlsx"),
             "Data",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         let summary = parse_worksheet_impl(
             &test_file_path("multiple_sheets.xlsx"),
             "Summary",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
 
         assert!(sheet1.is_ok());
@@ -225,7 +245,7 @@ mod tests {
             &test_file_path("special_chars.xlsx"),
             "Data & Stats",
             FormulaMode::Calculate,
-            true,
+            Some(|_: &Format| ()),
         );
         assert!(result.is_ok());
         let data = result.unwrap();
