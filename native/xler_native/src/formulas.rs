@@ -1,9 +1,9 @@
 mod ods;
 
-use crate::cell::{Cell, Kind};
+use crate::cell::{Cell, Format, Kind};
 use calamine::{CellType, Data, Range, Reader, Sheets};
 use ironcalc_base::{cell::CellValue, Model};
-use std::{fs::File, io::BufReader};
+use std::{collections::HashMap, fs::File, io::BufReader};
 
 #[derive(rustler::NifUnitEnum, PartialEq)]
 pub enum FormulaMode {
@@ -93,14 +93,14 @@ fn calculate(
     Ok((model, target.ok_or("Couldnt find the worksheet")?))
 }
 
-pub fn render(
+pub fn render<F: Copy>(
     book: Workbook,
     worksheet: &str,
     values: Range<Data>,
     formulas: Range<String>,
     mode: FormulaMode,
-    typed: bool,
-) -> Result<Vec<Vec<Cell>>, String> {
+    mut encode_format: Option<impl FnMut(&Format) -> F>,
+) -> Result<Vec<Vec<Cell<F>>>, String> {
     // Formula and value ranges can start at different absolute coordinates.
     let mut ranges = IntoIterator::into_iter([
         values.start().zip(values.end()),
@@ -133,6 +133,11 @@ pub fn render(
     } else {
         None
     };
+    // StyleRange borrows from a fixed palette. Its entries have stable addresses
+    // for this render, and encoded terms must never outlive the calling NIF.
+    let mut palette = HashMap::new();
+    // Different palette entries can expose the same public format.
+    let mut formats = HashMap::new();
     let mut rows = Vec::new();
     for r in top..=bottom {
         let mut row = Vec::new();
@@ -140,7 +145,7 @@ pub fn render(
             let pos = (r, c);
             let style = styles.get(pos);
             let value = values.get_value(pos);
-            let cell = match formulas.get_value(pos).filter(|s| !s.is_empty()) {
+            let mut cell = match formulas.get_value(pos).filter(|s| !s.is_empty()) {
                 None => Cell::from_data(value.unwrap_or(&Data::Empty), style),
                 Some(text) => match &calculation {
                     None => Cell::text(
@@ -168,7 +173,19 @@ pub fn render(
                     }
                 },
             };
-            row.push(if typed { cell.with_style(style) } else { cell });
+            if let (Some(encode), Some(style)) = (&mut encode_format, style) {
+                cell.format = *palette.entry(std::ptr::from_ref(style)).or_insert_with(|| {
+                    if style.is_empty() {
+                        return None;
+                    }
+                    Some(
+                        *formats
+                            .entry(Format::from(style))
+                            .or_insert_with_key(encode),
+                    )
+                });
+            }
+            row.push(cell);
         }
         rows.push(row);
     }

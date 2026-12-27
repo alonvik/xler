@@ -1,10 +1,20 @@
 // Expose only properties returned by Calamine's public Style API.
 use calamine::Style;
-use rustler::NifMap;
+use rustler::{Encoder, Env, NifMap, Term};
 
-#[derive(Debug, NifMap)]
+// Keep the exact floating-point representation in the format cache key.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct FontSize(u64);
+
+impl Encoder for FontSize {
+    fn encode<'a>(&self, env: Env<'a>) -> Term<'a> {
+        f64::from_bits(self.0).encode(env)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, NifMap)]
 #[rustler(encode)]
-pub(super) struct Format {
+pub(crate) struct Format {
     number_format: Option<String>,
     format_id: Option<u32>,
     font: Option<Font>,
@@ -14,11 +24,11 @@ pub(super) struct Format {
     protection: Option<Protection>,
 }
 
-#[derive(Debug, NifMap)]
+#[derive(Debug, PartialEq, Eq, Hash, NifMap)]
 #[rustler(encode)]
 struct Font {
     name: Option<String>,
-    size: Option<f64>,
+    size: Option<FontSize>,
     bold: bool,
     italic: bool,
     underline: String,
@@ -26,7 +36,7 @@ struct Font {
     color: Option<String>,
 }
 
-#[derive(Debug, NifMap)]
+#[derive(Debug, PartialEq, Eq, Hash, NifMap)]
 #[rustler(encode)]
 struct Fill {
     pattern: String,
@@ -34,7 +44,7 @@ struct Fill {
     background: Option<String>,
 }
 
-#[derive(Debug, NifMap)]
+#[derive(Debug, PartialEq, Eq, Hash, NifMap)]
 #[rustler(encode)]
 struct Alignment {
     horizontal: String,
@@ -45,7 +55,7 @@ struct Alignment {
     shrink_to_fit: bool,
 }
 
-#[derive(Debug, NifMap)]
+#[derive(Debug, PartialEq, Eq, Hash, NifMap)]
 #[rustler(encode)]
 struct Borders {
     left: Border,
@@ -56,7 +66,7 @@ struct Borders {
     diagonal_down: Border,
 }
 
-#[derive(Debug, NifMap)]
+#[derive(Debug, PartialEq, Eq, Hash, NifMap)]
 #[rustler(encode)]
 struct Border {
     style: String,
@@ -72,7 +82,7 @@ impl From<&calamine::Border> for Border {
     }
 }
 
-#[derive(Debug, NifMap)]
+#[derive(Debug, PartialEq, Eq, Hash, NifMap)]
 #[rustler(encode)]
 struct Protection {
     locked: bool,
@@ -86,7 +96,7 @@ impl From<&Style> for Format {
             format_id: style.number_format.as_ref().and_then(|n| n.format_id),
             font: style.font.as_ref().map(|f| Font {
                 name: f.name.clone(),
-                size: f.size,
+                size: f.size.map(|size| FontSize(size.to_bits())),
                 bold: f.is_bold(),
                 italic: f.is_italic(),
                 underline: format!("{:?}", f.underline),
