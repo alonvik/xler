@@ -1,6 +1,6 @@
 # Xler
 
-Xler uses the Calamine Rust library to get contents of Excel files.
+Xler reads spreadsheets with Calamine and evaluates formulas with IronCalc.
 
 **Calamine supports:**
 
@@ -54,7 +54,7 @@ and it will return as a tuple:
 
 ### Formulas
 
-`Xler.parse/2` calculates Excel formulas by default. To choose what a formula
+`Xler.parse/2` calculates Excel and OpenDocument formulas by default. To choose what a formula
 cell returns, pass the `:formulas` option. For example, if A1 contains 2, B1
 contains 3, and C1 contains `=A1+B1`:
 
@@ -73,5 +73,10 @@ functions and workbook features such as named ranges and external links are
 unsupported.
 
 Use `formulas: :cached` for the previous behavior. This reads saved results,
-which may be outdated or missing. For OpenDocument sheets containing formulas,
-choose `:cached` or `:formula` because calculation requires Excel formula syntax.
+which may be outdated or missing.
+
+For ODS files, Xler translates OpenFormula cell references, ranges, and
+argument separators before calculation. For example, `of:=SUM([.A1:.A3];5)`
+is evaluated as `=SUM(A1:A3,5)`. Use `formulas: :formula` to read the original
+OpenFormula text. ODS-specific functions and ranges spanning multiple sheets
+are unsupported.

@@ -132,6 +132,44 @@ def create_formulas():
                 data = ElementTree.tostring(sheet)
             output.writestr(part, data)
 
+def create_ods_formulas():
+    """Write OpenFormula expressions with stale and absent cached results."""
+    mime = "application/vnd.oasis.opendocument.spreadsheet"
+    manifest = f"""<manifest:manifest
+      xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
+      <manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/>
+      <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+    </manifest:manifest>"""
+    content = """<office:document-content office:version="1.2"
+      xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+      xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+      xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2">
+      <office:body><office:spreadsheet>
+        <table:table table:name="Totals">
+          <table:table-row>
+            <table:table-cell office:value-type="float" office:value="2"/>
+            <table:table-cell table:formula="of:=SUM([.A1:.A2])"
+              office:value-type="float" office:value="99"/>
+            <table:table-cell table:formula="of:=[.$B$1]*[$'Other data'.A1]"/>
+          </table:table-row>
+          <table:table-row>
+            <table:table-cell office:value-type="float" office:value="3"/>
+            <table:table-cell table:formula='of:=IF([.C1]&gt;5;"yes;[.A1]";"no")'/>
+            <table:table-cell table:formula="of:=1/0"/>
+          </table:table-row>
+        </table:table>
+        <table:table table:name="Other data">
+          <table:table-row>
+            <table:table-cell table:formula="of:=2+2"/>
+          </table:table-row>
+        </table:table>
+      </office:spreadsheet></office:body>
+    </office:document-content>"""
+    with ZipFile(test_data_dir / "formulas.ods", "w") as output:
+        output.writestr("mimetype", mime)
+        output.writestr("META-INF/manifest.xml", manifest)
+        output.writestr("content.xml", content)
+
 def main():
     """Generate all test files."""
     print("Generating test Excel files...")
@@ -145,9 +183,11 @@ def main():
         create_invalid_text_file()
         create_special_chars()
         create_formulas()
+        create_ods_formulas()
 
-        print(f"\n✓ Successfully generated 7 test files in {test_data_dir}")
+        print(f"\n✓ Successfully generated 8 test files in {test_data_dir}")
         print("\nFiles created:")
+        print("  - formulas.ods         (OpenFormula expressions)")
         print("  - formulas.xlsx        (uncached and stale formulas)")
         print("  - empty_sheet.xlsx     (empty worksheet)")
         print("  - single_cell.xlsx     (single cell with 'test')")

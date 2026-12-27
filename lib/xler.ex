@@ -22,13 +22,14 @@ defmodule Xler do
 
   The `:formulas` option controls how formula cells are read:
 
-    * `:calculate` (default) evaluates Excel formulas with IronCalc.
+    * `:calculate` (default) evaluates Excel and OpenDocument formulas with IronCalc.
     * `:formula` returns the formula text, including the leading `=` for Excel.
     * `:cached` reads the values saved in the file, which may be stale or missing.
 
-  Calculation uses the workbook's cell data across sheets. Unsupported Excel
-  functions may return spreadsheet errors. For OpenDocument formulas use
-  `:formula` or `:cached`.
+  Calculation uses the workbook's cell data across sheets. OpenDocument references
+  and argument separators are translated for calculation. The `:formula` option
+  preserves the original OpenFormula text. Unsupported functions may return
+  spreadsheet errors.
 
   ## Examples
 

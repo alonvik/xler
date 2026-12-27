@@ -1,3 +1,5 @@
+mod ods;
+
 use calamine::{CellType, Data, Range, Reader, Sheets};
 use ironcalc_base::{cell::CellValue, Model};
 use std::{fs::File, io::BufReader};
@@ -19,8 +21,8 @@ fn cells<T: CellType>(range: &Range<T>) -> impl Iterator<Item = ((u32, u32), &T)
         .map(move |(r, c, value)| ((row + r as u32, col + c as u32), value))
 }
 
-fn formula_text(text: &str) -> String {
-    if text.starts_with('=') || text.starts_with("of:=") || text.starts_with("oooc:=") {
+fn excel_formula(text: &str) -> String {
+    if text.starts_with('=') {
         text.to_owned()
     } else {
         format!("={text}")
@@ -32,6 +34,7 @@ fn load_sheet(
     sheet: u32,
     values: &Range<Data>,
     formulas: &Range<String>,
+    translate: fn(&str) -> String,
 ) -> Result<(), String> {
     for ((r, c), value) in cells(values) {
         if formulas.get_value((r, c)).is_some_and(|f| !f.is_empty()) {
@@ -51,7 +54,7 @@ fn load_sheet(
         }?;
     }
     for ((r, c), text) in cells(formulas) {
-        model.update_cell_with_formula(sheet, r as i32 + 1, c as i32 + 1, formula_text(text))?;
+        model.update_cell_with_formula(sheet, r as i32 + 1, c as i32 + 1, translate(text))?;
     }
     Ok(())
 }
@@ -62,9 +65,10 @@ fn calculate(
     values: &Range<Data>,
     formulas: &Range<String>,
 ) -> Result<(Model<'static>, u32), String> {
-    if matches!(book, Sheets::Ods(_)) {
-        return Err("OpenDocument formulas require formulas: :formula or :cached".into());
-    }
+    let translate: fn(&str) -> String = match book {
+        Sheets::Ods(_) => ods::translate,
+        _ => excel_formula,
+    };
     let names = book.sheet_names();
     let mut model = Model::new_empty("xler", "en", "UTC", "en")?;
     // Register all names before parsing any forward sheet references.
@@ -77,11 +81,11 @@ fn calculate(
         let index = i as u32;
         if name == worksheet {
             target = Some(index);
-            load_sheet(&mut model, index, values, formulas)?;
+            load_sheet(&mut model, index, values, formulas, translate)?;
         } else {
             let data = book.worksheet_range(name).map_err(|e| e.to_string())?;
             let expressions = book.worksheet_formula(name).map_err(|e| e.to_string())?;
-            load_sheet(&mut model, index, &data, &expressions)?;
+            load_sheet(&mut model, index, &data, &expressions, translate)?;
         }
     }
     model.evaluate();
@@ -112,6 +116,7 @@ pub fn render(
     for ((r, c), value) in cells(&values) {
         rows[(r - top) as usize][(c - left) as usize] = value.to_string();
     }
+    let is_ods = matches!(book, Sheets::Ods(_));
     let calculation = if mode == FormulaMode::Calculate {
         Some(calculate(book, worksheet, &values, &formulas)?)
     } else {
@@ -119,7 +124,8 @@ pub fn render(
     };
     for ((r, c), text) in cells(&formulas) {
         rows[(r - top) as usize][(c - left) as usize] = match &calculation {
-            None => formula_text(text),
+            None if is_ods => text.clone(),
+            None => excel_formula(text),
             Some((model, sheet)) => {
                 match model.get_cell_value_by_index(*sheet, r as i32 + 1, c as i32 + 1)? {
                     CellValue::None => String::new(),

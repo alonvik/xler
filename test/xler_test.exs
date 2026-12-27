@@ -39,6 +39,31 @@ defmodule XlerTest do
     end
   end
 
+  describe "OpenDocument formulas" do
+    test "evaluates ranges, dependent formulas and references to other sheets" do
+      path = test_file("formulas.ods")
+      assert Xler.worksheets(path) == {:ok, ["Totals", "Other data"]}
+      expected = {:ok, [["2", "5", "20"], ["3", "yes;[.A1]", "#DIV/0!"]]}
+      assert Xler.parse(path, "Totals") == expected
+      assert Xler.parse(path, "Totals", formulas: :calculate) == expected
+      assert Xler.parse(path, "Other data") == {:ok, [["4"]]}
+    end
+
+    test "returns original OpenFormula text without translating references or separators" do
+      assert Xler.parse(test_file("formulas.ods"), "Totals", formulas: :formula) ==
+               {:ok,
+                [
+                  ["2", "of:=SUM([.A1:.A2])", "of:=[.$B$1]*[$'Other data'.A1]"],
+                  ["3", ~s|of:=IF([.C1]>5;"yes;[.A1]";"no")|, "of:=1/0"]
+                ]}
+    end
+
+    test "cached mode preserves stale ODS results and omits uncached cells" do
+      assert Xler.parse(test_file("formulas.ods"), "Totals", formulas: :cached) ==
+               {:ok, [["2", "99"], ["3", ""]]}
+    end
+  end
+
   describe "happy path" do
     test "can read worksheets from xlsx file" do
       assert Xler.worksheets(file()) == {:ok, ["Sheet1"]}
